@@ -1,0 +1,251 @@
+import { useEffect, useState, useMemo } from 'react';
+import { useGraph } from './hooks/useGraph';
+import GraphCanvas from './components/GraphCanvas';
+import NodeForm from './components/NodeForm';
+import EdgeForm from './components/EdgeForm';
+import NodeDetail from './components/NodeDetail';
+import StatsPanel from './components/StatsPanel';
+import MeForm from './components/MeForm';
+import TagInput from './components/TagInput';
+import { PROPERTY_KEYS } from './types';
+import './App.css';
+
+type SidebarView = 'network' | 'add-node' | 'add-edge' | 'stats' | 'me';
+
+export default function App() {
+  const graph = useGraph();
+  const [view, setView] = useState<SidebarView>('network');
+  const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
+  const [filterTags, setFilterTags] = useState<string[]>([]);
+  const [propFilters, setPropFilters] = useState<Record<string, string>>({});
+  const [minStrength, setMinStrength] = useState(1);
+  const [search, setSearch] = useState('');
+
+  useEffect(() => { graph.refresh(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!graph.loading && !graph.me) setView('me');
+  }, [graph.loading, graph.me]);
+
+  // For each property key, collect unique non-empty values across all nodes
+  const propValueOptions = useMemo(() => {
+    const options: Record<string, string[]> = {};
+    for (const { key } of PROPERTY_KEYS) {
+      const vals = new Set<string>();
+      for (const n of graph.mergedNodes) {
+        const v = n.properties[key];
+        if (v) vals.add(v);
+      }
+      options[key] = [...vals].sort();
+    }
+    return options;
+  }, [graph.mergedNodes]);
+
+  const activePropKeys = PROPERTY_KEYS.filter(p => propValueOptions[p.key].length > 0);
+
+  const handleSelectNode = (id: number | null) => setSelectedNodeId(id);
+
+  const handleDeleteNode = async (id: number) => {
+    await graph.deleteNode(id);
+    setSelectedNodeId(null);
+  };
+
+  const filteredNodes = useMemo(() => graph.mergedNodes.filter(n => {
+    if (n.is_self) return true; // always keep self node visible
+    if (!n.name.toLowerCase().includes(search.toLowerCase())) return false;
+    if (filterTags.length > 0 && !filterTags.every(t => n.tags.includes(t))) return false;
+    for (const [key, val] of Object.entries(propFilters)) {
+      if (!val) continue;
+      if ((n.properties[key] ?? '').toLowerCase() !== val.toLowerCase()) return false;
+    }
+    return true;
+  }), [graph.mergedNodes, search, filterTags, propFilters]);
+
+  const filteredNodeList = filteredNodes.filter(n => !n.is_self);
+
+  const clearFilters = () => { setSearch(''); setFilterTags([]); setPropFilters({}); };
+  const hasFilters = search || filterTags.length > 0 || Object.values(propFilters).some(Boolean);
+
+  return (
+    <div className={`app${selectedNodeId !== null ? ' with-detail' : ''}`}>
+      <aside className="sidebar">
+        <div className="sidebar-header">
+          <div className="logo-row">
+            <span className="logo">socio</span>
+            <button
+              className={`me-tab-btn${view === 'me' ? ' active' : ''}`}
+              onClick={() => setView('me')}
+              title="Your profile"
+            >
+              {graph.me ? graph.me.name[0].toUpperCase() : '?'}
+            </button>
+          </div>
+          <nav className="tab-nav">
+            <button
+              className={view === 'network' || view === 'add-node' || view === 'add-edge' ? 'active' : ''}
+              onClick={() => setView('network')}
+            >
+              Network
+            </button>
+            <button
+              className={view === 'stats' ? 'active' : ''}
+              onClick={() => setView('stats')}
+            >
+              Stats
+            </button>
+          </nav>
+        </div>
+
+        <div className="sidebar-body">
+          {view === 'me' && (
+            <MeForm
+              me={graph.me}
+              tags={graph.tags}
+              propOptions={propValueOptions}
+              onSave={async data => { await graph.saveMe(data); setView('network'); }}
+            />
+          )}
+
+          {view === 'network' && (
+            <>
+              <div className="action-row">
+                <button className="btn-primary" onClick={() => setView('add-node')}>+ Person</button>
+                <button
+                  className="btn-secondary"
+                  onClick={() => setView('add-edge')}
+                  disabled={graph.nodes.length < 2}
+                >
+                  + Connection
+                </button>
+              </div>
+
+              <div className="filter-section">
+                <input
+                  className="search-input"
+                  placeholder="Search people…"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                />
+
+                <TagInput
+                  value={filterTags}
+                  onChange={setFilterTags}
+                  suggestions={graph.tags}
+                />
+
+                {activePropKeys.map(p => (
+                  <label key={p.key} className="prop-filter-label">
+                    {p.label}
+                    <select
+                      value={propFilters[p.key] ?? ''}
+                      onChange={e => setPropFilters(prev => ({ ...prev, [p.key]: e.target.value }))}
+                      className="prop-filter-select"
+                    >
+                      <option value="">All</option>
+                      {propValueOptions[p.key].map(v => (
+                        <option key={v} value={v}>{v}</option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+
+                <label className="strength-filter">
+                  Min strength: <strong>{minStrength}</strong>
+                  <input
+                    type="range" min={1} max={5} value={minStrength}
+                    onChange={e => setMinStrength(Number(e.target.value))}
+                    className="strength-slider"
+                  />
+                </label>
+
+                {hasFilters && (
+                  <button className="btn-ghost btn-sm" onClick={clearFilters}>
+                    × Clear filters
+                  </button>
+                )}
+              </div>
+
+              <div className="node-list">
+                {graph.loading && <p className="muted">Loading…</p>}
+                {!graph.loading && filteredNodeList.length === 0 && (
+                  <p className="muted">No people match the current filters.</p>
+                )}
+                {filteredNodeList.map(n => (
+                  <div
+                    key={n.id}
+                    className={`node-list-item${selectedNodeId === n.id ? ' selected' : ''}`}
+                    onClick={() => handleSelectNode(n.id)}
+                  >
+                    <div className="node-list-name">{n.name}</div>
+                    {n.tags.length > 0 && (
+                      <div className="node-list-tags">
+                        {n.tags.map(t => <span key={t} className="tag-chip small">{t}</span>)}
+                      </div>
+                    )}
+                    {Object.entries(n.properties).filter(([, v]) => v).length > 0 && (
+                      <div className="node-list-props">
+                        {PROPERTY_KEYS.filter(p => n.properties[p.key]).map(p => (
+                          <span key={p.key} className="prop-pill">
+                            <span className="prop-pill-key">{p.label}</span> {n.properties[p.key]}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {n.stat && (
+                      <div className="node-list-meta">
+                        <span className="muted small">{n.stat.degree.total} connection{n.stat.degree.total !== 1 ? 's' : ''}</span>
+                        {n.stat.isBridge && <span className="badge orange">bridge</span>}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {view === 'add-node' && (
+            <NodeForm
+              tags={graph.tags}
+              propOptions={propValueOptions}
+              onSubmit={async data => { await graph.addNode(data); setView('network'); }}
+              onCancel={() => setView('network')}
+            />
+          )}
+
+          {view === 'add-edge' && (
+            <EdgeForm
+              nodes={graph.nodes}
+              onSubmit={async data => { await graph.addEdge(data); setView('network'); }}
+              onCancel={() => setView('network')}
+            />
+          )}
+
+          {view === 'stats' && graph.stats && <StatsPanel stats={graph.stats} />}
+          {view === 'stats' && !graph.stats && <p className="muted">Loading stats…</p>}
+        </div>
+      </aside>
+
+      <main className="main">
+        <GraphCanvas
+          nodes={filteredNodes}
+          edges={graph.edges}
+          selectedNodeId={selectedNodeId}
+          onSelectNode={handleSelectNode}
+          filterTags={[]}
+          minStrength={minStrength}
+        />
+      </main>
+
+      {selectedNodeId !== null && (
+        <NodeDetail
+          nodeId={selectedNodeId}
+          edges={graph.edges}
+          onDelete={handleDeleteNode}
+          onDeleteEdge={async id => { await graph.deleteEdge(id); }}
+          onUpdateEdge={async (id, strength) => { await graph.updateEdge(id, strength); }}
+          onClose={() => setSelectedNodeId(null)}
+        />
+      )}
+    </div>
+  );
+}
