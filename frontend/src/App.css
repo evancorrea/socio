@@ -663,15 +663,19 @@
 .edge-controls { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
 
 .bidir-toggle {
-  display: flex;
+  display: flex !important;
+  flex-direction: row !important;
   align-items: center;
   gap: 6px;
   font-size: 12px;
   color: var(--text-muted);
   cursor: pointer;
   user-select: none;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: normal;
 }
-.bidir-toggle input { accent-color: var(--accent); cursor: pointer; }
+.bidir-toggle input { accent-color: var(--accent); cursor: pointer; width: auto !important; }
 
 .inline-edge-form {
   display: flex;

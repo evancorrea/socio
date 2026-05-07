@@ -46,9 +46,10 @@ export function useGraph() {
     stat: state.stats?.nodes.find(s => s.id === n.id) ?? null,
   }));
 
-  const addNode = useCallback(async (data: Parameters<typeof api.createNode>[0]) => {
-    await api.createNode(data);
+  const addNode = useCallback(async (data: Parameters<typeof api.createNode>[0]): Promise<number> => {
+    const { id } = await api.createNode(data);
     await refresh();
+    return id;
   }, [refresh]);
 
   const deleteNode = useCallback(async (id: number) => {

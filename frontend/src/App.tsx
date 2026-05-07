@@ -210,8 +210,20 @@ export default function App() {
           {view === 'add-node' && (
             <NodeForm
               tags={graph.tags}
+              nodes={graph.nodes}
               propOptions={propValueOptions}
-              onSubmit={async data => { await graph.addNode(data); setView('network'); }}
+              onSubmit={async (data, connections) => {
+                const newId = await graph.addNode(data);
+                for (const c of connections) {
+                  await graph.addEdge({ source_id: newId, target_id: c.targetId, strength: c.strength });
+                  if (c.bidir) {
+                    try {
+                      await graph.addEdge({ source_id: c.targetId, target_id: newId, strength: c.strength });
+                    } catch { /* reverse already exists */ }
+                  }
+                }
+                setView('network');
+              }}
               onCancel={() => setView('network')}
             />
           )}

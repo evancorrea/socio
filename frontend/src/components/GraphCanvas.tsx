@@ -39,6 +39,18 @@ type FGLink = {
   width: number;
 };
 
+// Blue (weak) → red (strong), with increasing opacity
+function edgeColor(strength: number): string {
+  const colors = [
+    'rgba(96,165,250,0.45)',   // 1 — blue
+    'rgba(129,140,248,0.6)',   // 2 — indigo
+    'rgba(192,132,252,0.72)',  // 3 — purple
+    'rgba(251,146,60,0.84)',   // 4 — orange
+    'rgba(248,113,113,1)',     // 5 — red
+  ];
+  return colors[Math.max(0, Math.min(4, strength - 1))];
+}
+
 function nodeSize(isSelf: boolean, degree: number): number {
   if (isSelf) return 14;
   return Math.min(8 + degree * 1.5, 20);
@@ -264,10 +276,11 @@ export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode
       .backgroundColor('#f0f2f5')
       .minZoom(0.3)
       .maxZoom(3)
-      .cooldownTicks(150)
-      .cooldownTime(3000)
       .enableNodeDrag(true)
-      .onEngineStop(() => fg.zoomToFit(400, 120))
+      .warmupTicks(120)
+      .cooldownTicks(60)
+      .cooldownTime(1500)
+      .onEngineStop(() => fg.zoomToFit(300, 180))
       .nodeId('id')
       .linkSource('source')
       .linkTarget('target')
@@ -283,10 +296,10 @@ export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode
         ctx.fill();
       })
       .linkWidth((link) => (link as FGLink).width)
-      .linkColor(() => '#cbd5e1')
+      .linkColor((link) => edgeColor((link as FGLink).strength))
       .linkDirectionalArrowLength(4)
       .linkDirectionalArrowRelPos(1)
-      .linkDirectionalArrowColor(() => '#94a3b8')
+      .linkDirectionalArrowColor((link) => edgeColor((link as FGLink).strength))
       .onNodeClick((node, event) => {
         const id = (node as FGNode).id;
         if (event.ctrlKey || event.metaKey) {
@@ -312,34 +325,46 @@ export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode
       });
 
     // Configure d3 forces
-    fg.d3Force('charge', forceManyBody<FGNode>().strength(-600));
+    fg.d3Force('charge', forceManyBody<FGNode>().strength(-1000));
     fg.d3Force(
       'link',
       forceLink<FGNode, FGLink>()
         .id(n => n.id)
         .distance(link => {
-          const s = typeof link.strength === 'number' ? link.strength : 3;
-          return 300 - (s - 1) * 40; // strength 1 → 300px, strength 5 → 140px
+          const s = (link as FGLink).strength ?? 3;
+          const base = 300 - (s - 1) * 40; // strength 1 → 300px, strength 5 → 140px
+          const src = link.source as FGNode | number;
+          const tgt = link.target as FGNode | number;
+          // Push the cluster away from the self node so sub-clusters can form
+          // naturally around their mutual connections rather than around Evan
+          const srcSelf = typeof src === 'object' ? src.isSelf : false;
+          const tgtSelf = typeof tgt === 'object' ? tgt.isSelf : false;
+          if (srcSelf || tgtSelf) return base * 1.8;
+          // Extend distance for leaf nodes so their edge clears the cluster
+          const srcDeg = typeof src === 'object' ? src.degree : 99;
+          const tgtDeg = typeof tgt === 'object' ? tgt.degree : 99;
+          if (Math.min(srcDeg, tgtDeg) <= 2) return base * 1.5;
+          return base;
         })
-        .strength(0.25),
+        .strength(0.4),
     );
-    fg.d3Force('collide', forceCollide<FGNode>().radius(n => n.size + 10));
+    fg.d3Force('collide', forceCollide<FGNode>().radius(n => n.size + 14));
     fg.d3Force('center', forceCenter().strength(0.03));
-    // Push low-degree nodes to the periphery to reduce edge overlap
+    // Push low-degree nodes firmly to the periphery to reduce edge overlap
     fg.d3Force(
       'radial',
       forceRadial<FGNode>(
         node => {
           if (node.isSelf) return 0;         // self stays at center
-          if (node.degree <= 2) return 380;  // isolated/leaf nodes → outer ring
-          if (node.degree <= 4) return 220;  // lightly connected → mid ring
+          if (node.degree <= 2) return 520;  // leaf nodes → far outer ring
+          if (node.degree <= 4) return 260;  // lightly connected → mid ring
           return 80;                         // well-connected → near center
         },
         0, 0,
       ).strength(node => {
         if (node.isSelf) return 0;
-        if (node.degree <= 2) return 0.12;  // firm push for leaf nodes
-        if (node.degree <= 4) return 0.06;  // gentle nudge for mid nodes
+        if (node.degree <= 2) return 0.25;  // strong push for leaf nodes
+        if (node.degree <= 4) return 0.08;  // gentle nudge for mid nodes
         return 0;                            // no radial force for hubs
       }),
     );
