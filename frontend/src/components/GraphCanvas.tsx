@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ForceGraph from 'force-graph';
 import type { GraphData } from 'force-graph';
-import { forceManyBody, forceLink, forceCollide, forceCenter } from 'd3-force';
+import { forceManyBody, forceLink, forceCollide, forceCenter, forceRadial } from 'd3-force';
 import type { MergedNode, Edge } from '../types';
 
 interface Props {
@@ -19,6 +19,7 @@ type FGNode = {
   id: number;
   label: string;
   size: number;
+  degree: number;
   isSelf: boolean;
   isBridge: boolean;
   betweenness: number;
@@ -39,20 +40,24 @@ type FGLink = {
 };
 
 function nodeSize(isSelf: boolean, degree: number): number {
-  if (isSelf) return 22;
-  return Math.min(14 + degree * 2.5, 30);
+  if (isSelf) return 14;
+  return Math.min(8 + degree * 1.5, 20);
 }
 
 function buildGraphData(nodes: MergedNode[], edges: Edge[], minStrength: number): GraphData<FGNode, FGLink> {
   const visibleIds = new Set(nodes.map(n => n.id));
-  const fgNodes: FGNode[] = nodes.map(n => ({
-    id: n.id,
-    label: Boolean(n.is_self) ? `${n.name} (you)` : n.name,
-    size: nodeSize(Boolean(n.is_self), n.stat?.degree.total ?? 0),
-    isSelf: Boolean(n.is_self),
-    isBridge: n.stat?.isBridge ?? false,
-    betweenness: n.stat?.betweennessCentrality ?? 0,
-  }));
+  const fgNodes: FGNode[] = nodes.map(n => {
+    const deg = n.stat?.degree.total ?? 0;
+    return {
+      id: n.id,
+      label: Boolean(n.is_self) ? `${n.name} (you)` : n.name,
+      size: nodeSize(Boolean(n.is_self), deg),
+      degree: deg,
+      isSelf: Boolean(n.is_self),
+      isBridge: n.stat?.isBridge ?? false,
+      betweenness: n.stat?.betweennessCentrality ?? 0,
+    };
+  });
   const fgLinks: FGLink[] = edges
     .filter(e => e.strength >= minStrength && visibleIds.has(e.source_id) && visibleIds.has(e.target_id))
     .map(e => ({ source: e.source_id, target: e.target_id, strength: e.strength, width: 1 + e.strength * 0.6 }));
@@ -262,7 +267,7 @@ export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode
       .cooldownTicks(150)
       .cooldownTime(3000)
       .enableNodeDrag(true)
-      .onEngineStop(() => fg.zoomToFit(400, 40))
+      .onEngineStop(() => fg.zoomToFit(400, 120))
       .nodeId('id')
       .linkSource('source')
       .linkTarget('target')
@@ -307,19 +312,37 @@ export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode
       });
 
     // Configure d3 forces
-    fg.d3Force('charge', forceManyBody<FGNode>().strength(-300));
+    fg.d3Force('charge', forceManyBody<FGNode>().strength(-600));
     fg.d3Force(
       'link',
       forceLink<FGNode, FGLink>()
         .id(n => n.id)
         .distance(link => {
           const s = typeof link.strength === 'number' ? link.strength : 3;
-          return 200 - (s - 1) * 40;
+          return 300 - (s - 1) * 40; // strength 1 → 300px, strength 5 → 140px
         })
-        .strength(0.5),
+        .strength(0.25),
     );
-    fg.d3Force('collide', forceCollide<FGNode>().radius(n => n.size + 4));
-    fg.d3Force('center', forceCenter().strength(0.05));
+    fg.d3Force('collide', forceCollide<FGNode>().radius(n => n.size + 10));
+    fg.d3Force('center', forceCenter().strength(0.03));
+    // Push low-degree nodes to the periphery to reduce edge overlap
+    fg.d3Force(
+      'radial',
+      forceRadial<FGNode>(
+        node => {
+          if (node.isSelf) return 0;         // self stays at center
+          if (node.degree <= 2) return 380;  // isolated/leaf nodes → outer ring
+          if (node.degree <= 4) return 220;  // lightly connected → mid ring
+          return 80;                         // well-connected → near center
+        },
+        0, 0,
+      ).strength(node => {
+        if (node.isSelf) return 0;
+        if (node.degree <= 2) return 0.12;  // firm push for leaf nodes
+        if (node.degree <= 4) return 0.06;  // gentle nudge for mid nodes
+        return 0;                            // no radial force for hubs
+      }),
+    );
 
     // Size to container
     const obs = new ResizeObserver(entries => {
