@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
-import cytoscape from 'cytoscape';
-import type { Core, ElementDefinition } from 'cytoscape';
+import { useEffect, useRef, useState } from 'react';
+import ForceGraph from 'force-graph';
+import type { GraphData } from 'force-graph';
+import { forceManyBody, forceLink, forceCollide, forceCenter } from 'd3-force';
 import type { MergedNode, Edge } from '../types';
 
 interface Props {
@@ -8,219 +9,348 @@ interface Props {
   edges: Edge[];
   selectedNodeId: number | null;
   onSelectNode: (id: number | null) => void;
-  filterTags: string[];
   minStrength: number;
+  ctrlNodeId: number | null;
+  onCtrlNodeSelect: (id: number | null) => void;
+  onCtrlEdgeRequest: (srcId: number, tgtId: number) => void;
 }
 
-function nodeColor(isSelf: boolean, isBridge: boolean, betweenness: number): string {
-  if (isSelf) return '#111827';
-  if (isBridge) return '#f97316';
-  if (betweenness > 0.15) return '#7c3aed';
-  if (betweenness > 0.05) return '#2563eb';
-  return '#4361ee';
-}
+type FGNode = {
+  id: number;
+  label: string;
+  size: number;
+  isSelf: boolean;
+  isBridge: boolean;
+  betweenness: number;
+  // d3 runtime:
+  x?: number;
+  y?: number;
+  vx?: number;
+  vy?: number;
+  fx?: number;
+  fy?: number;
+};
+
+type FGLink = {
+  source: number | FGNode;
+  target: number | FGNode;
+  strength: number;
+  width: number;
+};
 
 function nodeSize(isSelf: boolean, degree: number): number {
-  if (isSelf) return 44;
-  return Math.min(28 + degree * 5, 60);
+  if (isSelf) return 22;
+  return Math.min(14 + degree * 2.5, 30);
 }
 
-function buildElements(
-  nodes: MergedNode[],
-  edges: Edge[],
-  filterTags: string[],
-  minStrength: number
-): ElementDefinition[] {
-  const visibleNodeIds = new Set(
-    filterTags.length === 0
-      ? nodes.map(n => n.id)
-      : nodes.filter(n => n.is_self || filterTags.every(t => n.tags.includes(t))).map(n => n.id)
-  );
-
-  const nodeEls: ElementDefinition[] = nodes
-    .filter(n => visibleNodeIds.has(n.id))
-    .map(n => {
-      const isSelf = Boolean(n.is_self);
-      return {
-        data: {
-          id: String(n.id),
-          label: isSelf ? `${n.name} (you)` : n.name,
-          color: nodeColor(isSelf, n.stat?.isBridge ?? false, n.stat?.betweennessCentrality ?? 0),
-          size: nodeSize(isSelf, n.stat?.degree.total ?? 0),
-          isBridge: n.stat?.isBridge ?? false,
-          isSelf,
-        },
-      };
-    });
-
-  const edgeEls: ElementDefinition[] = edges
-    .filter(
-      e =>
-        e.strength >= minStrength &&
-        visibleNodeIds.has(e.source_id) &&
-        visibleNodeIds.has(e.target_id)
-    )
-    .map(e => ({
-      data: {
-        id: `e${e.id}`,
-        source: String(e.source_id),
-        target: String(e.target_id),
-        strength: e.strength,
-        width: 1 + e.strength * 0.6,
-      },
-    }));
-
-  return [...nodeEls, ...edgeEls];
+function buildGraphData(nodes: MergedNode[], edges: Edge[], minStrength: number): GraphData<FGNode, FGLink> {
+  const visibleIds = new Set(nodes.map(n => n.id));
+  const fgNodes: FGNode[] = nodes.map(n => ({
+    id: n.id,
+    label: Boolean(n.is_self) ? `${n.name} (you)` : n.name,
+    size: nodeSize(Boolean(n.is_self), n.stat?.degree.total ?? 0),
+    isSelf: Boolean(n.is_self),
+    isBridge: n.stat?.isBridge ?? false,
+    betweenness: n.stat?.betweennessCentrality ?? 0,
+  }));
+  const fgLinks: FGLink[] = edges
+    .filter(e => e.strength >= minStrength && visibleIds.has(e.source_id) && visibleIds.has(e.target_id))
+    .map(e => ({ source: e.source_id, target: e.target_id, strength: e.strength, width: 1 + e.strength * 0.6 }));
+  return { nodes: fgNodes, links: fgLinks };
 }
 
-const STYLESHEET: cytoscape.Stylesheet[] = [
-  {
-    selector: 'node',
-    style: {
-      'background-color': 'data(color)',
-      'width': 'data(size)',
-      'height': 'data(size)',
-      'label': 'data(label)',
-      'color': '#111827',
-      'font-size': 11,
-      'font-weight': '500',
-      'text-valign': 'bottom',
-      'text-margin-y': 5,
-      'text-background-color': '#f8f9fb',
-      'text-background-opacity': 0.7,
-      'text-background-padding': '2px',
-    },
-  },
-  {
-    selector: 'node[?isSelf]',
-    style: {
-      'shape': 'star',
-      'color': '#111827',
-      'font-weight': '700',
-      'font-size': 12,
-    },
-  },
-  {
-    selector: 'node[?isBridge]',
-    style: {
-      'border-width': 3,
-      'border-color': '#ea580c',
-    },
-  },
-  {
-    selector: 'node:selected',
-    style: {
-      'border-width': 3,
-      'border-color': '#111827',
-      'border-opacity': 1,
-    },
-  },
-  {
-    selector: 'edge',
-    style: {
-      'width': 'data(width)',
-      'line-color': '#cbd5e1',
-      'target-arrow-color': '#94a3b8',
-      'target-arrow-shape': 'triangle',
-      'curve-style': 'bezier',
-      'opacity': 0.8,
-    },
-  },
-  {
-    selector: 'edge:selected',
-    style: {
-      'line-color': '#4361ee',
-      'target-arrow-color': '#4361ee',
-    },
-  },
-];
+function drawHexagon(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 3) * i - Math.PI / 6;
+    i === 0
+      ? ctx.moveTo(x + r * Math.cos(angle), y + r * Math.sin(angle))
+      : ctx.lineTo(x + r * Math.cos(angle), y + r * Math.sin(angle));
+  }
+  ctx.closePath();
+}
 
-export default function GraphCanvas({
-  nodes,
-  edges,
-  selectedNodeId,
-  onSelectNode,
-  filterTags,
-  minStrength,
-}: Props) {
+function drawDiamond(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - r * 1.25);
+  ctx.lineTo(x + r, y);
+  ctx.lineTo(x, y + r * 1.25);
+  ctx.lineTo(x - r, y);
+  ctx.closePath();
+}
+
+function paintNode(
+  node: FGNode,
+  ctx: CanvasRenderingContext2D,
+  globalScale: number,
+  selectedNodeId: number | null,
+  ctrlNodeId: number | null,
+) {
+  const { x = 0, y = 0, size: r, isSelf, isBridge, betweenness, label } = node;
+  ctx.save();
+
+  if (isSelf) {
+    // Pulse ring
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.55, 0, 2 * Math.PI);
+    ctx.strokeStyle = 'rgba(99,102,241,0.2)';
+    ctx.lineWidth = 3 / globalScale;
+    ctx.stroke();
+
+    // Glowing gradient fill
+    ctx.shadowBlur = 20;
+    ctx.shadowColor = '#818cf8';
+    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.05, x, y, r);
+    grad.addColorStop(0, '#e0e7ff');
+    grad.addColorStop(1, '#4f46e5');
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 2 * Math.PI);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Specular
+    const hl = ctx.createRadialGradient(x - r * 0.28, y - r * 0.32, 0, x - r * 0.15, y - r * 0.2, r * 0.6);
+    hl.addColorStop(0, 'rgba(255,255,255,0.7)');
+    hl.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 2 * Math.PI);
+    ctx.fillStyle = hl;
+    ctx.fill();
+
+  } else if (betweenness > 0.15) {
+    // Diamond — high centrality (amber/gold)
+    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r * 1.3);
+    grad.addColorStop(0, '#fde68a');
+    grad.addColorStop(1, '#b45309');
+    drawDiamond(ctx, x, y, r);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    const hl = ctx.createRadialGradient(x - r * 0.25, y - r * 0.35, 0, x - r * 0.15, y - r * 0.2, r * 0.55);
+    hl.addColorStop(0, 'rgba(255,255,255,0.5)');
+    hl.addColorStop(1, 'rgba(255,255,255,0)');
+    drawDiamond(ctx, x, y, r);
+    ctx.fillStyle = hl;
+    ctx.fill();
+
+  } else if (isBridge) {
+    // Hexagon — bridge (orange) + dashed ring
+    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+    grad.addColorStop(0, '#fed7aa');
+    grad.addColorStop(1, '#c2410c');
+    drawHexagon(ctx, x, y, r);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.setLineDash([3 / globalScale, 3 / globalScale]);
+    drawHexagon(ctx, x, y, r + 4 / globalScale);
+    ctx.strokeStyle = '#ea580c';
+    ctx.lineWidth = 1.5 / globalScale;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+  } else if (betweenness > 0.05) {
+    // Circle — medium centrality (violet + soft glow)
+    ctx.shadowBlur = 6;
+    ctx.shadowColor = '#7c3aed';
+    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+    grad.addColorStop(0, '#ddd6fe');
+    grad.addColorStop(1, '#6d28d9');
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 2 * Math.PI);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    const hl = ctx.createRadialGradient(x - r * 0.28, y - r * 0.32, 0, x - r * 0.15, y - r * 0.2, r * 0.55);
+    hl.addColorStop(0, 'rgba(255,255,255,0.45)');
+    hl.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 2 * Math.PI);
+    ctx.fillStyle = hl;
+    ctx.fill();
+
+  } else {
+    // Circle — default (blue gradient + specular)
+    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+    grad.addColorStop(0, '#bfdbfe');
+    grad.addColorStop(1, '#1d4ed8');
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 2 * Math.PI);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    const hl = ctx.createRadialGradient(x - r * 0.28, y - r * 0.32, 0, x - r * 0.15, y - r * 0.2, r * 0.55);
+    hl.addColorStop(0, 'rgba(255,255,255,0.5)');
+    hl.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 2 * Math.PI);
+    ctx.fillStyle = hl;
+    ctx.fill();
+  }
+
+  // Ctrl-selection ring (source node for quick edge creation)
+  if (node.id === ctrlNodeId) {
+    ctx.beginPath();
+    ctx.arc(x, y, r + 7 / globalScale, 0, 2 * Math.PI);
+    ctx.setLineDash([4 / globalScale, 3 / globalScale]);
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 2 / globalScale;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Selection ring
+  if (node.id === selectedNodeId) {
+    ctx.beginPath();
+    ctx.arc(x, y, r + 5 / globalScale, 0, 2 * Math.PI);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 2.5 / globalScale;
+    ctx.stroke();
+  }
+
+  // Label
+  const fontSize = Math.max(11 / globalScale, 2.5);
+  ctx.font = `${isSelf ? '700' : '500'} ${fontSize}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const tw = ctx.measureText(label).width;
+  const ph = 3 / globalScale;
+  const pv = 2 / globalScale;
+  const ly = y + r + 4 / globalScale;
+  ctx.fillStyle = 'rgba(248,249,251,0.88)';
+  ctx.fillRect(x - tw / 2 - ph, ly - pv, tw + ph * 2, fontSize + pv * 2);
+  ctx.fillStyle = '#111827';
+  ctx.fillText(label, x, ly);
+
+  ctx.restore();
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type FGInstance = any;
+
+export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode, minStrength, ctrlNodeId, onCtrlNodeSelect, onCtrlEdgeRequest }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const cyRef = useRef<Core | null>(null);
+  const fgRef = useRef<FGInstance | null>(null);
+  const selectedNodeIdRef = useRef(selectedNodeId);
+  const ctrlNodeIdRef = useRef(ctrlNodeId);
+  const [isEmpty, setIsEmpty] = useState(nodes.length === 0);
+
+  const refreshNodeCanvas = () => {
+    fgRef.current?.nodeCanvasObject((node, ctx, globalScale) =>
+      paintNode(node as FGNode, ctx, globalScale, selectedNodeIdRef.current, ctrlNodeIdRef.current)
+    );
+  };
+
+  // Keep refs in sync and refresh canvas
+  useEffect(() => {
+    selectedNodeIdRef.current = selectedNodeId;
+    refreshNodeCanvas();
+  }, [selectedNodeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!containerRef.current) return;
+    ctrlNodeIdRef.current = ctrlNodeId;
+    refreshNodeCanvas();
+  }, [ctrlNodeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const cy = cytoscape({
-      container: containerRef.current,
-      elements: [],
-      style: STYLESHEET,
-      layout: { name: 'cose', animate: false } as cytoscape.LayoutOptions,
-      minZoom: 0.3,
-      maxZoom: 3,
+  // Mount: create force-graph instance
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const fg = new ForceGraph<FGNode, FGLink>(el)
+      .backgroundColor('#f0f2f5')
+      .minZoom(0.3)
+      .maxZoom(3)
+      .cooldownTicks(150)
+      .cooldownTime(3000)
+      .enableNodeDrag(true)
+      .onEngineStop(() => fg.zoomToFit(400, 40))
+      .nodeId('id')
+      .linkSource('source')
+      .linkTarget('target')
+      .nodeCanvasObjectMode(() => 'replace')
+      .nodeCanvasObject((node, ctx, globalScale) =>
+        paintNode(node as FGNode, ctx, globalScale, selectedNodeIdRef.current, ctrlNodeIdRef.current)
+      )
+      .nodePointerAreaPaint((node, paintColor, ctx) => {
+        const n = node as FGNode;
+        ctx.fillStyle = paintColor;
+        ctx.beginPath();
+        ctx.arc(n.x ?? 0, n.y ?? 0, n.size + 2, 0, 2 * Math.PI);
+        ctx.fill();
+      })
+      .linkWidth((link) => (link as FGLink).width)
+      .linkColor(() => '#cbd5e1')
+      .linkDirectionalArrowLength(4)
+      .linkDirectionalArrowRelPos(1)
+      .linkDirectionalArrowColor(() => '#94a3b8')
+      .onNodeClick((node, event) => {
+        const id = (node as FGNode).id;
+        if (event.ctrlKey || event.metaKey) {
+          const src = ctrlNodeIdRef.current;
+          if (src === null) {
+            onCtrlNodeSelect(id);
+          } else if (src === id) {
+            onCtrlNodeSelect(null);
+          } else {
+            onCtrlEdgeRequest(src, id);
+            onCtrlNodeSelect(null);
+          }
+        } else {
+          onSelectNode(id);
+        }
+      })
+      .onBackgroundClick((event) => {
+        if (event.ctrlKey || event.metaKey) {
+          onCtrlNodeSelect(null);
+        } else {
+          onSelectNode(null);
+        }
+      });
+
+    // Configure d3 forces
+    fg.d3Force('charge', forceManyBody<FGNode>().strength(-300));
+    fg.d3Force(
+      'link',
+      forceLink<FGNode, FGLink>()
+        .id(n => n.id)
+        .distance(link => {
+          const s = typeof link.strength === 'number' ? link.strength : 3;
+          return 200 - (s - 1) * 40;
+        })
+        .strength(0.5),
+    );
+    fg.d3Force('collide', forceCollide<FGNode>().radius(n => n.size + 4));
+    fg.d3Force('center', forceCenter().strength(0.05));
+
+    // Size to container
+    const obs = new ResizeObserver(entries => {
+      const { width, height } = entries[0].contentRect;
+      fg.width(width).height(height);
     });
+    obs.observe(el);
 
-    cy.on('tap', 'node', evt => {
-      onSelectNode(Number(evt.target.id()));
-    });
-
-    cy.on('tap', evt => {
-      if (evt.target === cy) onSelectNode(null);
-    });
-
-    cyRef.current = cy;
+    fgRef.current = fg;
     return () => {
-      cy.destroy();
-      cyRef.current = null;
+      obs.disconnect();
+      fg._destructor();
+      fgRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Update graph data when nodes/edges/minStrength change
   useEffect(() => {
-    const cy = cyRef.current;
-    if (!cy) return;
-
-    const elements = buildElements(nodes, edges, filterTags, minStrength);
-
-    const positions: Record<string, { x: number; y: number }> = {};
-    cy.nodes().forEach(n => { positions[n.id()] = n.position(); });
-
-    cy.elements().remove();
-    cy.add(elements);
-
-    let hasNew = false;
-    cy.nodes().forEach(n => {
-      if (positions[n.id()]) {
-        n.position(positions[n.id()]);
-      } else {
-        hasNew = true;
-      }
-    });
-
-    if (hasNew || cy.nodes().length === elements.filter(e => !e.data.source).length) {
-      cy.layout({
-        name: 'cose',
-        animate: false,
-        randomize: false,
-        nodeRepulsion: () => 8000,
-        idealEdgeLength: () => 120,
-        edgeElasticity: () => 100,
-      } as cytoscape.LayoutOptions).run();
+    const data = buildGraphData(nodes, edges, minStrength);
+    const prevCount = fgRef.current?.graphData().nodes.length ?? 0;
+    fgRef.current?.graphData(data);
+    if (data.nodes.length !== prevCount) {
+      fgRef.current?.d3ReheatSimulation();
     }
-  }, [nodes, edges, filterTags, minStrength]);
-
-  useEffect(() => {
-    const cy = cyRef.current;
-    if (!cy) return;
-    cy.nodes().unselect();
-    if (selectedNodeId !== null) {
-      cy.$(`#${selectedNodeId}`).select();
-    }
-  }, [selectedNodeId]);
-
-  const isEmpty = nodes.length === 0;
+    setIsEmpty(nodes.length === 0);
+  }, [nodes, edges, minStrength]);
 
   return (
     <div className="canvas-wrapper">
-      <div ref={containerRef} className="cytoscape-container" />
+      <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
       {isEmpty && (
         <div className="canvas-empty">
           <p>Your graph is empty.</p>
@@ -228,10 +358,11 @@ export default function GraphCanvas({
         </div>
       )}
       <div className="canvas-legend">
-        <span className="legend-dot" style={{ background: '#111827', borderRadius: 2 }} /> You
-        <span className="legend-dot" style={{ background: '#4361ee' }} /> Regular
-        <span className="legend-dot" style={{ background: '#7c3aed' }} /> High centrality
-        <span className="legend-dot" style={{ background: '#f97316' }} /> Bridge
+        <span className="legend-dot" style={{ background: 'radial-gradient(circle at 35% 35%, #e0e7ff, #4f46e5)', boxShadow: '0 0 6px #818cf8' }} /> You
+        <span className="legend-dot" style={{ background: 'radial-gradient(circle at 35% 35%, #bfdbfe, #1d4ed8)' }} /> Regular
+        <span className="legend-dot" style={{ background: 'radial-gradient(circle at 35% 35%, #ddd6fe, #6d28d9)' }} /> Influential
+        <span className="legend-dot" style={{ background: 'radial-gradient(circle at 35% 35%, #fde68a, #b45309)', borderRadius: 2 }} /> Hub
+        <span className="legend-dot" style={{ background: 'radial-gradient(circle at 35% 35%, #fed7aa, #c2410c)', borderRadius: 3 }} /> Bridge
       </div>
     </div>
   );

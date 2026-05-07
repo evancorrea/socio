@@ -20,6 +20,10 @@ export default function App() {
   const [propFilters, setPropFilters] = useState<Record<string, string>>({});
   const [minStrength, setMinStrength] = useState(1);
   const [search, setSearch] = useState('');
+  const [ctrlNodeId, setCtrlNodeId] = useState<number | null>(null);
+  const [quickEdge, setQuickEdge] = useState<{ srcId: number; tgtId: number } | null>(null);
+  const [quickEdgeStrength, setQuickEdgeStrength] = useState(3);
+  const [quickEdgeError, setQuickEdgeError] = useState('');
 
   useEffect(() => { graph.refresh(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -231,18 +235,79 @@ export default function App() {
           edges={graph.edges}
           selectedNodeId={selectedNodeId}
           onSelectNode={handleSelectNode}
-          filterTags={[]}
           minStrength={minStrength}
+          ctrlNodeId={ctrlNodeId}
+          onCtrlNodeSelect={setCtrlNodeId}
+          onCtrlEdgeRequest={(srcId, tgtId) => {
+            setQuickEdgeStrength(3);
+            setQuickEdgeError('');
+            setQuickEdge({ srcId, tgtId });
+          }}
         />
+        {ctrlNodeId !== null && !quickEdge && (
+          <div className="quick-edge-hint">
+            Ctrl+click another person to connect
+            <button onClick={() => setCtrlNodeId(null)}>✕</button>
+          </div>
+        )}
+        {quickEdge !== null && (() => {
+          const src = graph.nodes.find(n => n.id === quickEdge.srcId);
+          const tgt = graph.nodes.find(n => n.id === quickEdge.tgtId);
+          return (
+            <div className="quick-edge-modal-backdrop" onClick={() => setQuickEdge(null)}>
+              <div className="quick-edge-modal" onClick={e => e.stopPropagation()}>
+                <h3>Create connection</h3>
+                <p className="quick-edge-names">
+                  <strong>{src?.name ?? '?'}</strong> → <strong>{tgt?.name ?? '?'}</strong>
+                </p>
+                <label className="quick-edge-strength-label">
+                  Strength
+                  <div className="quick-edge-strength-row">
+                    {[1, 2, 3, 4, 5].map(s => (
+                      <button
+                        key={s}
+                        className={`strength-btn${quickEdgeStrength === s ? ' active' : ''}`}
+                        onClick={() => setQuickEdgeStrength(s)}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </label>
+                {quickEdgeError && <p className="form-error">{quickEdgeError}</p>}
+                <div className="form-actions">
+                  <button className="btn-ghost" onClick={() => setQuickEdge(null)}>Cancel</button>
+                  <button
+                    className="btn-primary"
+                    onClick={async () => {
+                      try {
+                        await graph.addEdge({ source_id: quickEdge.srcId, target_id: quickEdge.tgtId, strength: quickEdgeStrength });
+                        setQuickEdge(null);
+                      } catch {
+                        setQuickEdgeError('Connection already exists or nodes are invalid.');
+                      }
+                    }}
+                  >
+                    Connect
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </main>
 
       {selectedNodeId !== null && (
         <NodeDetail
           nodeId={selectedNodeId}
           edges={graph.edges}
+          nodes={graph.nodes}
+          tags={graph.tags}
           onDelete={handleDeleteNode}
+          onAddEdge={graph.addEdge}
           onDeleteEdge={async id => { await graph.deleteEdge(id); }}
           onUpdateEdge={async (id, strength) => { await graph.updateEdge(id, strength); }}
+          onUpdate={graph.refresh}
           onClose={() => setSelectedNodeId(null)}
         />
       )}
