@@ -1,4 +1,5 @@
-import { useState, FormEvent } from 'react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
 import TagInput from './TagInput';
 import type { Tag, NodeListItem } from '../types';
 import { PROPERTY_KEYS } from '../types';
