@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import ForceGraph from 'force-graph';
 import type { GraphData } from 'force-graph';
 import { forceManyBody, forceLink, forceCollide, forceCenter, forceRadial } from 'd3-force';
@@ -39,14 +39,40 @@ type FGLink = {
   width: number;
 };
 
-// Blue (weak) → red (strong), with increasing opacity
+const NODE_COLORS = {
+  self: {
+    fill: '#d8b79e',
+    stroke: '#9a6b4f',
+    ring: 'rgba(154,107,79,0.26)',
+  },
+  regular: {
+    fill: '#b8c7a6',
+    stroke: '#788a66',
+  },
+  influential: {
+    fill: '#c8b6a6',
+    stroke: '#887668',
+  },
+  hub: {
+    fill: '#dfc07d',
+    stroke: '#98733c',
+  },
+  bridge: {
+    fill: '#d6a38f',
+    stroke: '#9a6658',
+  },
+  selected: '#463f36',
+  ctrl: '#6b8f71',
+};
+
+// Pastel earth tones, with increasing opacity for stronger relationships.
 function edgeColor(strength: number): string {
   const colors = [
-    'rgba(96,165,250,0.45)',   // 1 — blue
-    'rgba(129,140,248,0.6)',   // 2 — indigo
-    'rgba(192,132,252,0.72)',  // 3 — purple
-    'rgba(251,146,60,0.84)',   // 4 — orange
-    'rgba(248,113,113,1)',     // 5 — red
+    'rgba(143,159,124,0.42)',  // 1 — sage
+    'rgba(159,145,122,0.55)',  // 2 — taupe
+    'rgba(178,151,108,0.68)',  // 3 — ochre
+    'rgba(180,126,99,0.82)',   // 4 — clay
+    'rgba(139,91,75,0.95)',    // 5 — umber
   ];
   return colors[Math.max(0, Math.min(4, strength - 1))];
 }
@@ -60,12 +86,13 @@ function buildGraphData(nodes: MergedNode[], edges: Edge[], minStrength: number)
   const visibleIds = new Set(nodes.map(n => n.id));
   const fgNodes: FGNode[] = nodes.map(n => {
     const deg = n.stat?.degree.total ?? 0;
+    const isSelf = n.is_self === 1;
     return {
       id: n.id,
-      label: Boolean(n.is_self) ? `${n.name} (you)` : n.name,
-      size: nodeSize(Boolean(n.is_self), deg),
+      label: isSelf ? `${n.name} (you)` : n.name,
+      size: nodeSize(isSelf, deg),
       degree: deg,
-      isSelf: Boolean(n.is_self),
+      isSelf,
       isBridge: n.stat?.isBridge ?? false,
       betweenness: n.stat?.betweennessCentrality ?? 0,
     };
@@ -80,9 +107,13 @@ function drawHexagon(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
   ctx.beginPath();
   for (let i = 0; i < 6; i++) {
     const angle = (Math.PI / 3) * i - Math.PI / 6;
-    i === 0
-      ? ctx.moveTo(x + r * Math.cos(angle), y + r * Math.sin(angle))
-      : ctx.lineTo(x + r * Math.cos(angle), y + r * Math.sin(angle));
+    const px = x + r * Math.cos(angle);
+    const py = y + r * Math.sin(angle);
+    if (i === 0) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
   }
   ctx.closePath();
 }
@@ -96,6 +127,14 @@ function drawDiamond(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
   ctx.closePath();
 }
 
+function fillMatteShape(ctx: CanvasRenderingContext2D, fill: string, stroke: string, globalScale: number) {
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 1.4 / globalScale;
+  ctx.stroke();
+}
+
 function paintNode(
   node: FGNode,
   ctx: CanvasRenderingContext2D,
@@ -107,100 +146,39 @@ function paintNode(
   ctx.save();
 
   if (isSelf) {
-    // Pulse ring
     ctx.beginPath();
     ctx.arc(x, y, r * 1.55, 0, 2 * Math.PI);
-    ctx.strokeStyle = 'rgba(99,102,241,0.2)';
+    ctx.strokeStyle = NODE_COLORS.self.ring;
     ctx.lineWidth = 3 / globalScale;
     ctx.stroke();
 
-    // Glowing gradient fill
-    ctx.shadowBlur = 20;
-    ctx.shadowColor = '#818cf8';
-    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.05, x, y, r);
-    grad.addColorStop(0, '#e0e7ff');
-    grad.addColorStop(1, '#4f46e5');
     ctx.beginPath();
     ctx.arc(x, y, r, 0, 2 * Math.PI);
-    ctx.fillStyle = grad;
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Specular
-    const hl = ctx.createRadialGradient(x - r * 0.28, y - r * 0.32, 0, x - r * 0.15, y - r * 0.2, r * 0.6);
-    hl.addColorStop(0, 'rgba(255,255,255,0.7)');
-    hl.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, 2 * Math.PI);
-    ctx.fillStyle = hl;
-    ctx.fill();
+    fillMatteShape(ctx, NODE_COLORS.self.fill, NODE_COLORS.self.stroke, globalScale);
 
   } else if (betweenness > 0.15) {
-    // Diamond — high centrality (amber/gold)
-    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r * 1.3);
-    grad.addColorStop(0, '#fde68a');
-    grad.addColorStop(1, '#b45309');
     drawDiamond(ctx, x, y, r);
-    ctx.fillStyle = grad;
-    ctx.fill();
-    const hl = ctx.createRadialGradient(x - r * 0.25, y - r * 0.35, 0, x - r * 0.15, y - r * 0.2, r * 0.55);
-    hl.addColorStop(0, 'rgba(255,255,255,0.5)');
-    hl.addColorStop(1, 'rgba(255,255,255,0)');
-    drawDiamond(ctx, x, y, r);
-    ctx.fillStyle = hl;
-    ctx.fill();
+    fillMatteShape(ctx, NODE_COLORS.hub.fill, NODE_COLORS.hub.stroke, globalScale);
 
   } else if (isBridge) {
-    // Hexagon — bridge (orange) + dashed ring
-    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
-    grad.addColorStop(0, '#fed7aa');
-    grad.addColorStop(1, '#c2410c');
     drawHexagon(ctx, x, y, r);
-    ctx.fillStyle = grad;
-    ctx.fill();
+    fillMatteShape(ctx, NODE_COLORS.bridge.fill, NODE_COLORS.bridge.stroke, globalScale);
     ctx.setLineDash([3 / globalScale, 3 / globalScale]);
     drawHexagon(ctx, x, y, r + 4 / globalScale);
-    ctx.strokeStyle = '#ea580c';
+    ctx.strokeStyle = NODE_COLORS.bridge.stroke;
     ctx.lineWidth = 1.5 / globalScale;
     ctx.stroke();
     ctx.setLineDash([]);
 
   } else if (betweenness > 0.05) {
-    // Circle — medium centrality (violet + soft glow)
-    ctx.shadowBlur = 6;
-    ctx.shadowColor = '#7c3aed';
-    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
-    grad.addColorStop(0, '#ddd6fe');
-    grad.addColorStop(1, '#6d28d9');
     ctx.beginPath();
     ctx.arc(x, y, r, 0, 2 * Math.PI);
-    ctx.fillStyle = grad;
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    const hl = ctx.createRadialGradient(x - r * 0.28, y - r * 0.32, 0, x - r * 0.15, y - r * 0.2, r * 0.55);
-    hl.addColorStop(0, 'rgba(255,255,255,0.45)');
-    hl.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, 2 * Math.PI);
-    ctx.fillStyle = hl;
-    ctx.fill();
+    fillMatteShape(ctx, NODE_COLORS.influential.fill, NODE_COLORS.influential.stroke, globalScale);
 
   } else {
-    // Circle — default (blue gradient + specular)
-    const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
-    grad.addColorStop(0, '#bfdbfe');
-    grad.addColorStop(1, '#1d4ed8');
     ctx.beginPath();
     ctx.arc(x, y, r, 0, 2 * Math.PI);
-    ctx.fillStyle = grad;
-    ctx.fill();
-    const hl = ctx.createRadialGradient(x - r * 0.28, y - r * 0.32, 0, x - r * 0.15, y - r * 0.2, r * 0.55);
-    hl.addColorStop(0, 'rgba(255,255,255,0.5)');
-    hl.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, 2 * Math.PI);
-    ctx.fillStyle = hl;
-    ctx.fill();
+    fillMatteShape(ctx, NODE_COLORS.regular.fill, NODE_COLORS.regular.stroke, globalScale);
   }
 
   // Ctrl-selection ring (source node for quick edge creation)
@@ -208,7 +186,7 @@ function paintNode(
     ctx.beginPath();
     ctx.arc(x, y, r + 7 / globalScale, 0, 2 * Math.PI);
     ctx.setLineDash([4 / globalScale, 3 / globalScale]);
-    ctx.strokeStyle = '#10b981';
+    ctx.strokeStyle = NODE_COLORS.ctrl;
     ctx.lineWidth = 2 / globalScale;
     ctx.stroke();
     ctx.setLineDash([]);
@@ -218,7 +196,7 @@ function paintNode(
   if (node.id === selectedNodeId) {
     ctx.beginPath();
     ctx.arc(x, y, r + 5 / globalScale, 0, 2 * Math.PI);
-    ctx.strokeStyle = '#111827';
+    ctx.strokeStyle = NODE_COLORS.selected;
     ctx.lineWidth = 2.5 / globalScale;
     ctx.stroke();
   }
@@ -248,10 +226,10 @@ export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode
   const fgRef = useRef<FGInstance | null>(null);
   const selectedNodeIdRef = useRef(selectedNodeId);
   const ctrlNodeIdRef = useRef(ctrlNodeId);
-  const [isEmpty, setIsEmpty] = useState(nodes.length === 0);
+  const isEmpty = nodes.length === 0;
 
   const refreshNodeCanvas = () => {
-    fgRef.current?.nodeCanvasObject((node, ctx, globalScale) =>
+    fgRef.current?.nodeCanvasObject((node: FGNode, ctx: CanvasRenderingContext2D, globalScale: number) =>
       paintNode(node as FGNode, ctx, globalScale, selectedNodeIdRef.current, ctrlNodeIdRef.current)
     );
   };
@@ -260,12 +238,12 @@ export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode
   useEffect(() => {
     selectedNodeIdRef.current = selectedNodeId;
     refreshNodeCanvas();
-  }, [selectedNodeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedNodeId]);
 
   useEffect(() => {
     ctrlNodeIdRef.current = ctrlNodeId;
     refreshNodeCanvas();
-  }, [ctrlNodeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ctrlNodeId]);
 
   // Mount: create force-graph instance
   useEffect(() => {
@@ -393,7 +371,6 @@ export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode
     if (data.nodes.length !== prevCount) {
       fgRef.current?.d3ReheatSimulation();
     }
-    setIsEmpty(nodes.length === 0);
   }, [nodes, edges, minStrength]);
 
   return (
@@ -406,11 +383,11 @@ export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode
         </div>
       )}
       <div className="canvas-legend">
-        <span className="legend-dot" style={{ background: 'radial-gradient(circle at 35% 35%, #e0e7ff, #4f46e5)', boxShadow: '0 0 6px #818cf8' }} /> You
-        <span className="legend-dot" style={{ background: 'radial-gradient(circle at 35% 35%, #bfdbfe, #1d4ed8)' }} /> Regular
-        <span className="legend-dot" style={{ background: 'radial-gradient(circle at 35% 35%, #ddd6fe, #6d28d9)' }} /> Influential
-        <span className="legend-dot" style={{ background: 'radial-gradient(circle at 35% 35%, #fde68a, #b45309)', borderRadius: 2 }} /> Hub
-        <span className="legend-dot" style={{ background: 'radial-gradient(circle at 35% 35%, #fed7aa, #c2410c)', borderRadius: 3 }} /> Bridge
+        <span className="legend-dot" style={{ background: NODE_COLORS.self.fill, borderColor: NODE_COLORS.self.stroke }} /> You
+        <span className="legend-dot" style={{ background: NODE_COLORS.regular.fill, borderColor: NODE_COLORS.regular.stroke }} /> Regular
+        <span className="legend-dot" style={{ background: NODE_COLORS.influential.fill, borderColor: NODE_COLORS.influential.stroke }} /> Influential
+        <span className="legend-dot" style={{ background: NODE_COLORS.hub.fill, borderColor: NODE_COLORS.hub.stroke, borderRadius: 2 }} /> Hub
+        <span className="legend-dot" style={{ background: NODE_COLORS.bridge.fill, borderColor: NODE_COLORS.bridge.stroke, borderRadius: 3 }} /> Bridge
       </div>
     </div>
   );

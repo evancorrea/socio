@@ -1,4 +1,5 @@
-import { useState, useEffect, FormEvent } from 'react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
 import TagInput from './TagInput';
 import type { MeNode, Tag } from '../types';
 import { PROPERTY_KEYS } from '../types';
@@ -24,18 +25,6 @@ export default function MeForm({ me, tags, propOptions, onSave }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (me) {
-      setName(me.name);
-      setNotes(me.notes ?? '');
-      setSelectedTags(me.tags);
-      setPropValues({
-        ...Object.fromEntries(PROPERTY_KEYS.map(p => [p.key, ''])),
-        ...propsToRecord(me.properties),
-      });
-    }
-  }, [me]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

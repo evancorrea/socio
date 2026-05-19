@@ -1,4 +1,5 @@
-import { useState, FormEvent } from 'react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
 import type { NodeListItem } from '../types';
 
 interface Props {
@@ -32,8 +33,11 @@ export default function EdgeForm({ nodes, onSubmit, onCancel }: Props) {
     setError('');
     try {
       await onSubmit({ source_id: Number(sourceId), target_id: Number(targetId), strength });
-    } catch (err: any) {
-      setError(err?.response?.data?.error ?? 'Failed to save.');
+    } catch (err: unknown) {
+      const response = typeof err === 'object' && err !== null && 'response' in err
+        ? (err as { response?: { data?: { error?: unknown } } }).response
+        : undefined;
+      setError(typeof response?.data?.error === 'string' ? response.data.error : 'Failed to save.');
       setSubmitting(false);
     }
   };

@@ -7,7 +7,10 @@ import NodeDetail from './components/NodeDetail';
 import StatsPanel from './components/StatsPanel';
 import MeForm from './components/MeForm';
 import TagInput from './components/TagInput';
+import ThemePicker from './components/ThemePicker';
+import LandingPage from './components/LandingPage';
 import { PROPERTY_KEYS } from './types';
+import { loadTheme, applyTheme, type Theme } from './themes';
 import './App.css';
 
 type SidebarView = 'network' | 'add-node' | 'add-edge' | 'stats' | 'me';
@@ -15,6 +18,7 @@ type SidebarView = 'network' | 'add-node' | 'add-edge' | 'stats' | 'me';
 export default function App() {
   const graph = useGraph();
   const [view, setView] = useState<SidebarView>('network');
+  const [landingState, setLandingState] = useState<'landing' | 'exiting' | 'app'>('landing');
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
   const [filterTags, setFilterTags] = useState<string[]>([]);
   const [propFilters, setPropFilters] = useState<Record<string, string>>({});
@@ -24,12 +28,23 @@ export default function App() {
   const [quickEdge, setQuickEdge] = useState<{ srcId: number; tgtId: number } | null>(null);
   const [quickEdgeStrength, setQuickEdgeStrength] = useState(3);
   const [quickEdgeError, setQuickEdgeError] = useState('');
+  const [theme, setTheme] = useState<Theme>(() => {
+    const t = loadTheme();
+    applyTheme(t);
+    return t;
+  });
+
+  const handleThemeChange = (t: Theme) => { applyTheme(t); setTheme(t); };
 
   useEffect(() => { graph.refresh(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!graph.loading && !graph.me) setView('me');
-  }, [graph.loading, graph.me]);
+  const enterApp = () => {
+    setLandingState('exiting');
+    window.setTimeout(() => {
+      setLandingState('app');
+      if (!graph.me) setView('me');
+    }, 650);
+  };
 
   // For each property key, collect unique non-empty values across all nodes
   const propValueOptions = useMemo(() => {
@@ -70,29 +85,38 @@ export default function App() {
   const clearFilters = () => { setSearch(''); setFilterTags([]); setPropFilters({}); };
   const hasFilters = search || filterTags.length > 0 || Object.values(propFilters).some(Boolean);
 
+  const activeView = !graph.loading && !graph.me ? 'me' : view;
+  const resolvedLandingState = graph.me ? 'app' : landingState;
+  const showLanding = !graph.loading && !graph.me && landingState !== 'app';
+
   return (
-    <div className={`app${selectedNodeId !== null ? ' with-detail' : ''}`}>
+    <>
+    {showLanding && <LandingPage exiting={landingState === 'exiting'} onEnter={enterApp} />}
+    <div className={`app${selectedNodeId !== null ? ' with-detail' : ''}${resolvedLandingState === 'app' ? ' app-visible' : ' app-hidden'}`}>
       <aside className="sidebar">
         <div className="sidebar-header">
           <div className="logo-row">
             <span className="logo">socio</span>
-            <button
-              className={`me-tab-btn${view === 'me' ? ' active' : ''}`}
-              onClick={() => setView('me')}
-              title="Your profile"
-            >
-              {graph.me ? graph.me.name[0].toUpperCase() : '?'}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <ThemePicker current={theme} onChange={handleThemeChange} />
+              <button
+                className={`me-tab-btn${activeView === 'me' ? ' active' : ''}`}
+                onClick={() => setView('me')}
+                title="Your profile"
+              >
+                {graph.me ? graph.me.name[0].toUpperCase() : '?'}
+              </button>
+            </div>
           </div>
           <nav className="tab-nav">
             <button
-              className={view === 'network' || view === 'add-node' || view === 'add-edge' ? 'active' : ''}
+              className={activeView === 'network' || activeView === 'add-node' || activeView === 'add-edge' ? 'active' : ''}
               onClick={() => setView('network')}
             >
               Network
             </button>
             <button
-              className={view === 'stats' ? 'active' : ''}
+              className={activeView === 'stats' ? 'active' : ''}
               onClick={() => setView('stats')}
             >
               Stats
@@ -101,8 +125,9 @@ export default function App() {
         </div>
 
         <div className="sidebar-body">
-          {view === 'me' && (
+          {activeView === 'me' && (
             <MeForm
+              key={graph.me?.id ?? 'new-profile'}
               me={graph.me}
               tags={graph.tags}
               propOptions={propValueOptions}
@@ -110,7 +135,7 @@ export default function App() {
             />
           )}
 
-          {view === 'network' && (
+          {activeView === 'network' && (
             <>
               <div className="action-row">
                 <button className="btn-primary" onClick={() => setView('add-node')}>+ Person</button>
@@ -207,7 +232,7 @@ export default function App() {
             </>
           )}
 
-          {view === 'add-node' && (
+          {activeView === 'add-node' && (
             <NodeForm
               tags={graph.tags}
               nodes={graph.nodes}
@@ -228,7 +253,7 @@ export default function App() {
             />
           )}
 
-          {view === 'add-edge' && (
+          {activeView === 'add-edge' && (
             <EdgeForm
               nodes={graph.nodes}
               onSubmit={async data => { await graph.addEdge(data); setView('network'); }}
@@ -236,8 +261,8 @@ export default function App() {
             />
           )}
 
-          {view === 'stats' && graph.stats && <StatsPanel stats={graph.stats} />}
-          {view === 'stats' && !graph.stats && <p className="muted">Loading stats…</p>}
+          {activeView === 'stats' && graph.stats && <StatsPanel stats={graph.stats} />}
+          {activeView === 'stats' && !graph.stats && <p className="muted">Loading stats…</p>}
         </div>
       </aside>
 
@@ -324,5 +349,6 @@ export default function App() {
         />
       )}
     </div>
+    </>
   );
 }
