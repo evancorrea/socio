@@ -41,38 +41,38 @@ type FGLink = {
 
 const NODE_COLORS = {
   self: {
-    fill: '#d8b79e',
-    stroke: '#9a6b4f',
-    ring: 'rgba(154,107,79,0.26)',
+    fill: '#ffffff',
+    stroke: '#38bdf8',
+    ring: 'rgba(56,189,248,0.28)',
   },
   regular: {
-    fill: '#b8c7a6',
-    stroke: '#788a66',
+    fill: '#ffffff',
+    stroke: '#7dd3fc',
   },
   influential: {
-    fill: '#c8b6a6',
-    stroke: '#887668',
+    fill: '#ffffff',
+    stroke: '#a78bfa',
   },
   hub: {
-    fill: '#dfc07d',
-    stroke: '#98733c',
+    fill: '#ffffff',
+    stroke: '#c084fc',
   },
   bridge: {
-    fill: '#d6a38f',
-    stroke: '#9a6658',
+    fill: '#ffffff',
+    stroke: '#f0abfc',
   },
-  selected: '#463f36',
-  ctrl: '#6b8f71',
+  selected: '#38bdf8',
+  ctrl: '#a78bfa',
 };
 
-// Pastel earth tones, with increasing opacity for stronger relationships.
+// Purple relationship lines, with increasing opacity for stronger relationships.
 function edgeColor(strength: number): string {
   const colors = [
-    'rgba(143,159,124,0.42)',  // 1 — sage
-    'rgba(159,145,122,0.55)',  // 2 — taupe
-    'rgba(178,151,108,0.68)',  // 3 — ochre
-    'rgba(180,126,99,0.82)',   // 4 — clay
-    'rgba(139,91,75,0.95)',    // 5 — umber
+    'rgba(139,92,246,0.28)',
+    'rgba(139,92,246,0.42)',
+    'rgba(168,85,247,0.58)',
+    'rgba(192,132,252,0.76)',
+    'rgba(216,180,254,0.95)',
   ];
   return colors[Math.max(0, Math.min(4, strength - 1))];
 }
@@ -129,9 +129,12 @@ function drawDiamond(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
 
 function fillMatteShape(ctx: CanvasRenderingContext2D, fill: string, stroke: string, globalScale: number) {
   ctx.fillStyle = fill;
+  ctx.shadowColor = 'rgba(139,92,246,0.28)';
+  ctx.shadowBlur = 14 / globalScale;
   ctx.fill();
+  ctx.shadowBlur = 0;
   ctx.strokeStyle = stroke;
-  ctx.lineWidth = 1.4 / globalScale;
+  ctx.lineWidth = 1.8 / globalScale;
   ctx.stroke();
 }
 
@@ -210,9 +213,9 @@ function paintNode(
   const ph = 3 / globalScale;
   const pv = 2 / globalScale;
   const ly = y + r + 4 / globalScale;
-  ctx.fillStyle = 'rgba(248,249,251,0.88)';
+  ctx.fillStyle = 'rgba(6,9,18,0.72)';
   ctx.fillRect(x - tw / 2 - ph, ly - pv, tw + ph * 2, fontSize + pv * 2);
-  ctx.fillStyle = '#111827';
+  ctx.fillStyle = 'rgba(248,251,255,0.92)';
   ctx.fillText(label, x, ly);
 
   ctx.restore();
@@ -251,7 +254,7 @@ export default function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode
     if (!el) return;
 
     const fg = new ForceGraph<FGNode, FGLink>(el)
-      .backgroundColor('#f0f2f5')
+      .backgroundColor('#060912')
       .minZoom(0.3)
       .maxZoom(3)
       .enableNodeDrag(true)

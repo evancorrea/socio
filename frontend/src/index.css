@@ -1,17 +1,18 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --bg: #f8f9fb;
-  --surface: #ffffff;
-  --surface-2: #f1f3f5;
-  --border: #e5e7eb;
-  --text: #111827;
-  --text-muted: #6b7280;
-  --accent: #4361ee;
-  --accent-light: #eef0fd;
-  --canvas-bg:    #f0f2f5;
-  --orange: #f97316;
-  --danger: #ef4444;
+  --bg: #080b16;
+  --surface: #0f1424;
+  --surface-2: #151b2f;
+  --border: #263253;
+  --text: #f8fbff;
+  --text-muted: #c3cce0;
+  --accent: #8b5cf6;
+  --accent-2: #38bdf8;
+  --accent-light: #211a42;
+  --canvas-bg: #060912;
+  --orange: #f59e0b;
+  --danger: #fb7185;
   --sidebar-w: 280px;
   --detail-w: 300px;
   --radius: 8px;
